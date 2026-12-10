@@ -1,7 +1,7 @@
 'use client';
 
 import { createClient } from '@supabase/supabase-js';
-import { recurringDate, type Bill, type LineItem } from './accounting';
+import { bangkokDay, recurringDate, type Bill, type ItemSale, type LineItem } from './accounting';
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -60,6 +60,31 @@ export interface BillItem {
 
 export async function fetchBillItems(saleId: string): Promise<BillItem[]> {
   return must(await db().from('sale_items').select('id, name, price, qty, returned_qty').eq('sale_id', saleId)) as BillItem[];
+}
+
+/** จำนวนสุทธิที่ขายต่อรายการสินค้า ของบิลที่ไม่ยกเลิกในช่วงวันที่ (เวลาไทย) */
+export async function fetchItemSales(from: string, to: string): Promise<ItemSale[]> {
+  const out: ItemSale[] = [];
+  for (let start = 0; ; start += 1000) {
+    const rows = must(
+      await db()
+        .from('sale_items')
+        .select('product_id, name, qty, returned_qty, sales!inner(created_at, status)')
+        .eq('sales.status', 'paid')
+        .gte('sales.created_at', dayStartIso(from))
+        .lt('sales.created_at', dayStartIso(nextDay(to)))
+        .order('id')
+        .range(start, start + 999)
+    ) as unknown as { product_id: string | null; name: string; qty: number; returned_qty: number; sales: { created_at: string } }[];
+    rows.forEach((r) => out.push({ productId: r.product_id, name: r.name, date: bangkokDay(r.sales.created_at), qty: Number(r.qty) - Number(r.returned_qty ?? 0) }));
+    if (rows.length < 1000) return out;
+  }
+}
+
+/** จำนวนคงเหลือของสินค้าที่ยังเปิดขายอยู่ key ด้วย id */
+export async function fetchStock(): Promise<Map<string, number>> {
+  const rows = must(await db().from('products').select('id, qty').eq('active', true)) as { id: string; qty: number }[];
+  return new Map(rows.map((r) => [r.id, Number(r.qty)]));
 }
 
 // ---------- รายจ่าย ----------
