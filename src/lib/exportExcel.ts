@@ -1,16 +1,11 @@
 'use client';
 
-import { billNet, buildLedger, CATEGORIES } from './accounting';
+import { billNet, buildLedger, CATEGORIES, thaiDateFull } from './accounting';
 import { fetchBills, listExpenses, listOtherIncome } from './data';
 
 const MONEY = '#,##0.00;(#,##0.00);-';
 const FONT = { name: 'Arial' };
 const HEAD_FILL = { type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb: 'FFFFEDD5' } };
-
-const toDate = (iso: string) => {
-  const [y, m, d] = iso.split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1, d));
-};
 
 /** ส่งออกรายรับรายจ่ายของช่วงวันที่เป็น Excel และดาวน์โหลด */
 export async function exportPeriod(label: string, from: string, to: string): Promise<void> {
@@ -25,7 +20,7 @@ export async function exportPeriod(label: string, from: string, to: string): Pro
     const ws = wb.addWorksheet(name);
     ws.columns = widths.map((width) => ({ width }));
     ws.addRow([title]).font = { ...FONT, bold: true, size: 14 };
-    ws.addRow([`ช่วงข้อมูล ${from} ถึง ${to}`]).font = { ...FONT, size: 10 };
+    ws.addRow([`ช่วงข้อมูล ${thaiDateFull(from)} ถึง ${thaiDateFull(to)}`]).font = { ...FONT, size: 10 };
     ws.addRow([]);
     return ws;
   };
@@ -35,11 +30,10 @@ export async function exportPeriod(label: string, from: string, to: string): Pro
     r.eachCell((c) => (c.fill = HEAD_FILL));
     ws.views = [{ state: 'frozen', ySplit: r.number }];
   };
-  const body = (ws: import('exceljs').Worksheet, values: (string | number | Date)[], moneyCols: number[], dateCol?: number) => {
+  const body = (ws: import('exceljs').Worksheet, values: (string | number)[], moneyCols: number[]) => {
     const r = ws.addRow(values);
     r.font = FONT;
     moneyCols.forEach((c) => (r.getCell(c).numFmt = MONEY));
-    if (dateCol) r.getCell(dateCol).numFmt = 'dd/mm/yyyy';
   };
   const sumRow = (ws: import('exceljs').Worksheet, first: number, cols: number[], width: number) => {
     const last = ws.rowCount;
@@ -74,11 +68,27 @@ export async function exportPeriod(label: string, from: string, to: string): Pro
     if (sum) body(s, [c, sum], [2]);
   });
 
-  const led = sheet('รับ-จ่ายรายวัน', `รายการรับ-จ่ายรายวัน ${label}`, [14, 44, 16, 16]);
-  header(led, ['วันที่', 'รายการ', 'รายรับ', 'รายจ่าย']);
+  const led = sheet('รับ-จ่ายรายวัน', `รายการรับ-จ่ายรายวัน ${label}`, [16, 30, 16, 18, 18, 36]);
+  header(led, ['วัน/เดือน/ปี', 'รายการ', 'รายรับ (บาท)', 'รายจ่าย: ซื้อสินค้า (บาท)', 'รายจ่าย: ค่าใช้จ่ายอื่น ๆ (บาท)', 'หมายเหตุ']);
+  led.getRow(led.rowCount).alignment = { wrapText: true, vertical: 'middle' };
   const ledFirst = led.rowCount + 1;
-  buildLedger(bills, other, expenses).forEach((r) => body(led, [toDate(r.date), r.detail, r.income, r.expense], [3, 4], 1));
-  if (led.rowCount >= ledFirst) sumRow(led, ledFirst, [3, 4], 4);
+  buildLedger(bills, other, expenses).forEach((r) => {
+    const buy = r.category === 'ซื้อสินค้า';
+    body(led, [thaiDateFull(r.date), r.detail, r.income || '', buy ? r.expense : '', r.expense && !buy ? r.expense : '', r.note], [3, 4, 5]);
+  });
+  if (led.rowCount >= ledFirst) sumRow(led, ledFirst, [3, 4, 5], 6);
+  // หน้าตาตามแบบ: เส้นขอบกรมท่าทุกช่อง หัวตารางพื้นขาวตัวหนา ข้อความชิดซ้ายและตัดบรรทัด
+  const line = { style: 'thin' as const, color: { argb: 'FF2B2F6B' } };
+  for (let n = ledFirst - 1; n <= led.rowCount; n++) {
+    const r = led.getRow(n);
+    for (let c = 1; c <= 6; c++) {
+      const cell = r.getCell(c);
+      cell.border = { top: line, left: line, bottom: line, right: line };
+      cell.alignment = { wrapText: true, vertical: n === ledFirst - 1 ? 'middle' : 'top', horizontal: 'left' };
+      if (n === ledFirst - 1) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFFFF' } };
+    }
+    r.height = n === ledFirst - 1 ? 36 : 24;
+  }
 
   const bl = sheet('บิล POS', `บิลจาก POS ${label}`, [12, 20, 12, 12, 14, 14, 14]);
   header(bl, ['เลขบิล', 'วันเวลา', 'วิธีชำระ', 'สถานะ', 'ยอดบิล', 'คืนแล้ว', 'ยอดนับรายรับ']);
@@ -96,7 +106,7 @@ export async function exportPeriod(label: string, from: string, to: string): Pro
   header(ex, ['วันที่', 'ผู้ขาย', 'เลขที่บิล', 'หมวด', 'วิธีจ่าย', 'ยอดเงิน', 'หลักฐาน']);
   const exFirst = ex.rowCount + 1;
   const ordered = [...expenses].reverse();
-  ordered.forEach((e) => body(ex, [toDate(e.date), e.vendor, e.bill_ref ?? '', e.category, e.pay_method, e.amount, e.receipt_path ? 'มี' : 'ไม่มี'], [6], 1));
+  ordered.forEach((e) => body(ex, [thaiDateFull(e.date), e.vendor, e.bill_ref ?? '', e.category, e.pay_method, e.amount, e.receipt_path ? 'มี' : 'ไม่มี'], [6]));
   if (ex.rowCount >= exFirst) sumRow(ex, exFirst, [6], 7);
 
   // รายการย่อยของแต่ละบิล (เฉพาะบิลที่กรอกรายการไว้)
@@ -105,7 +115,7 @@ export async function exportPeriod(label: string, from: string, to: string): Pro
     const it = sheet('รายการในบิล', `รายการในบิลรายจ่าย ${label}`, [14, 24, 16, 30, 10, 14, 14]);
     header(it, ['วันที่', 'ผู้ขาย', 'เลขที่บิล', 'รายการ', 'จำนวน', 'ราคาต่อหน่วย', 'รวม']);
     const itFirst = it.rowCount + 1;
-    withItems.forEach((e) => e.items.forEach((x) => body(it, [toDate(e.date), e.vendor, e.bill_ref ?? '', x.name, x.qty, x.unit_price, x.qty * x.unit_price], [6, 7], 1)));
+    withItems.forEach((e) => e.items.forEach((x) => body(it, [thaiDateFull(e.date), e.vendor, e.bill_ref ?? '', x.name, x.qty, x.unit_price, x.qty * x.unit_price], [6, 7])));
     sumRow(it, itFirst, [7], 7);
   }
 
