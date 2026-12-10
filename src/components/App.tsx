@@ -6,17 +6,15 @@ import { Button, Field } from './ui';
 import { Overview } from './Overview';
 import { Income } from './Income';
 import { Expenses } from './Expenses';
-import { RecurringPage } from './RecurringPage';
 import { Reports } from './Reports';
 
-export type Page = 'overview' | 'income' | 'expenses' | 'recurring' | 'reports';
+export type Page = 'overview' | 'income' | 'expenses' | 'reports';
 export type Notify = (message: string, error?: boolean) => void;
 
 const NAV: [Page, string][] = [
   ['overview', 'ภาพรวม'],
   ['income', 'รายรับ'],
   ['expenses', 'รายจ่าย'],
-  ['recurring', 'รายจ่ายประจำ'],
   ['reports', 'รายงาน'],
 ];
 
@@ -105,7 +103,6 @@ export function App() {
         )}
         {page === 'income' && <Income notify={notify} />}
         {page === 'expenses' && <Expenses notify={notify} initialFilter={expenseFilter} />}
-        {page === 'recurring' && <RecurringPage notify={notify} />}
         {page === 'reports' && <Reports notify={notify} />}
       </main>
       {toastEl}

@@ -13,8 +13,10 @@ import {
   listRecurring,
   receiptUrl,
   type Expense,
+  type Recurring,
 } from '@/lib/data';
 import type { Notify } from './App';
+import { RecurringList } from './RecurringPage';
 import { Button, Card, Checkbox, Chip, Field, Modal, MonthInput, PageHead, ReceiptPicker, Select } from './ui';
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
@@ -22,8 +24,9 @@ const recurringKey = (r: { vendor: string; category: string }) => `${r.vendor}|$
 
 export function Expenses({ notify, initialFilter }: { notify: Notify; initialFilter: 'all' | 'missing' }) {
   const [month, setMonth] = useState(thisMonth());
-  const [filter, setFilter] = useState(initialFilter);
+  const [filter, setFilter] = useState<'all' | 'missing' | 'recurring'>(initialFilter);
   const [rows, setRows] = useState<Expense[] | null>(null);
+  const [recurring, setRecurring] = useState<Recurring[]>([]);
   const [recurringKeys, setRecurringKeys] = useState<Set<string>>(new Set());
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [mode, setMode] = useState<'list' | 'add' | 'import'>('list');
@@ -36,6 +39,7 @@ export function Expenses({ notify, initialFilter }: { notify: Notify; initialFil
       .then(([ex, rec]) => {
         setRows(ex);
         setRecurringKeys(new Set(rec.map(recurringKey)));
+        setRecurring(rec);
       })
       .catch((e) => notify(e.message, true));
   }, [month, notify]);
@@ -49,6 +53,7 @@ export function Expenses({ notify, initialFilter }: { notify: Notify; initialFil
   const all = rows ?? [];
   const missing = all.filter((e) => !e.receipt_path);
   const shown = filter === 'missing' ? missing : all;
+  const pendingRecurring = recurring.filter((r) => !all.some((e) => e.recurring_id === r.id)).length;
   const total = shown.reduce((s, e) => s + e.amount, 0);
   const isRecurring = (e: Expense) => recurringKeys.has(recurringKey(e));
   const pickedRows = all.filter((e) => picked.has(e.id) && !isRecurring(e));
@@ -61,7 +66,7 @@ export function Expenses({ notify, initialFilter }: { notify: Notify; initialFil
       await addRecurring(unique.map((e) => ({ vendor: e.vendor, category: e.category, pay_method: e.pay_method, amount: e.amount, day: Number(e.date.slice(-2)) })));
       setPicked(new Set());
       await load();
-      notify(`ตั้ง ${unique.length} รายการเป็นรายจ่ายประจำแล้ว แก้วันที่ได้โดยลบแล้วเพิ่มใหม่ในหน้ารายจ่ายประจำ`);
+      notify(`ตั้ง ${unique.length} รายการเป็นรายจ่ายประจำแล้ว แก้วันที่ได้โดยลบแล้วเพิ่มใหม่ในแท็บประจำ`);
     } catch (e) {
       notify(errText(e, 'ตั้งไม่สำเร็จ'), true);
     } finally {
@@ -128,6 +133,9 @@ export function Expenses({ notify, initialFilter }: { notify: Notify; initialFil
         <Chip active={filter === 'missing'} onClick={() => setFilter('missing')}>
           ยังไม่มีหลักฐาน ({missing.length})
         </Chip>
+        <Chip active={filter === 'recurring'} onClick={() => setFilter('recurring')}>
+          ประจำ ({pendingRecurring})
+        </Chip>
       </div>
       {pickedRows.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#FDBA74] bg-primary-soft px-5 py-3">
@@ -137,7 +145,9 @@ export function Expenses({ notify, initialFilter }: { notify: Notify; initialFil
           </Button>
         </div>
       )}
-      {!rows ? (
+      {filter === 'recurring' ? (
+        <RecurringList notify={notify} month={month} onChanged={load} />
+      ) : !rows ? (
         <div className="py-12 text-center text-dim">กำลังโหลด…</div>
       ) : shown.length === 0 ? (
         <div className="py-12 text-center text-dim">{filter === 'missing' ? 'ไม่มีรายการที่ขาดหลักฐาน' : 'เดือนนี้ยังไม่มีรายจ่าย'}</div>
