@@ -1,15 +1,15 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { baht, CATEGORIES, PAY_METHODS, recurringDate, thaiDate, thaiMonth, thisMonth } from '@/lib/accounting';
+import { baht, CATEGORIES, PAY_METHODS, recurringDate, thaiDate, thaiMonth } from '@/lib/accounting';
 import { addRecurring, confirmRecurring, listRecurring, recurringDoneIds, stopRecurring, type Recurring } from '@/lib/data';
 import type { Notify } from './App';
-import { Button, Card, Field, Modal, MonthInput, PageHead, Select } from './ui';
+import { Button, Card, Field, Modal, Select } from './ui';
 
 const errText = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback);
 
-export function RecurringPage({ notify }: { notify: Notify }) {
-  const [month, setMonth] = useState(thisMonth());
+/** รายการรายจ่ายประจำ แสดงเป็นแท็บในหน้ารายจ่าย เดือนมาจากหน้าแม่ onChanged ให้หน้าแม่โหลดใหม่ */
+export function RecurringList({ notify, month, onChanged }: { notify: Notify; month: string; onChanged: () => void }) {
   const [rows, setRows] = useState<Recurring[] | null>(null);
   const [done, setDone] = useState<Set<string>>(new Set());
   const [adding, setAdding] = useState(false);
@@ -30,10 +30,10 @@ export function RecurringPage({ notify }: { notify: Notify }) {
 
   return (
     <>
-      <PageHead title="รายจ่ายประจำ" sub={`กดยืนยันเมื่อจ่ายจริงของเดือน ${thaiMonth(month)} แก้ยอดได้ก่อนบันทึก`}>
-        <MonthInput value={month} onChange={setMonth} />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-dim">กดยืนยันเมื่อจ่ายจริงของเดือน {thaiMonth(month)} แก้ยอดได้ก่อนบันทึก</p>
         <Button onClick={() => setAdding(true)}>เพิ่มรายการ</Button>
-      </PageHead>
+      </div>
       {!rows ? (
         <div className="py-12 text-center text-dim">กำลังโหลด…</div>
       ) : rows.length === 0 ? (
@@ -59,6 +59,7 @@ export function RecurringPage({ notify }: { notify: Notify }) {
                     try {
                       await stopRecurring(r.id);
                       await load();
+                      onChanged();
                     } catch (e) {
                       notify(errText(e, 'ทำรายการไม่สำเร็จ'), true);
                     }
@@ -78,6 +79,7 @@ export function RecurringPage({ notify }: { notify: Notify }) {
           onSaved={async () => {
             setAdding(false);
             await load();
+            onChanged();
             notify('เพิ่มรายจ่ายประจำแล้ว');
           }}
         />
@@ -91,6 +93,7 @@ export function RecurringPage({ notify }: { notify: Notify }) {
           onSaved={async () => {
             setConfirming(null);
             await load();
+            onChanged();
             notify('เพิ่มเข้ารายจ่ายแล้ว อย่าลืมแนบรูปใบเสร็จ');
           }}
         />
