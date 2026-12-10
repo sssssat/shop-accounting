@@ -18,6 +18,12 @@ export function thaiDate(iso: string): string {
   return `${d} ${TH_MONTHS[m - 1]}`;
 }
 
+/** '2026-09-01' -> '1 ก.ย. 2569' */
+export function thaiDateFull(iso: string): string {
+  const y = Number(iso.slice(0, 4));
+  return `${thaiDate(iso)} ${y + 543}`;
+}
+
 /** '2026-11' -> 'พฤศจิกายน 2569' */
 export function thaiMonth(month: string): string {
   const [y, m] = month.split('-').map(Number);
@@ -80,20 +86,26 @@ export interface LedgerRow {
   detail: string;
   income: number;
   expense: number;
+  /** หมวดรายจ่าย ว่างถ้าเป็นรายรับ */
+  category: string;
+  note: string;
 }
 
 /** รายการรับ-จ่ายเรียงตามวัน: ยอด POS รวมเป็นรายการเดียวต่อวัน */
 export function buildLedger(
   bills: Bill[],
   other: { date: string; source: string; amount: number }[],
-  expenses: { date: string; vendor: string; category: string; amount: number }[]
+  expenses: { date: string; vendor: string; category: string; amount: number; bill_ref?: string | null; items?: LineItem[] }[]
 ): LedgerRow[] {
   const rows: LedgerRow[] = [];
   groupBillsByDay(bills).forEach((d) => {
-    if (d.net !== 0) rows.push({ date: d.date, detail: 'ยอดขายจาก POS', income: d.net, expense: 0 });
+    if (d.net !== 0) rows.push({ date: d.date, detail: 'ขายสินค้า', income: d.net, expense: 0, category: '', note: 'รวมยอดขายทั้งวัน' });
   });
-  other.forEach((o) => rows.push({ date: o.date, detail: `รายรับนอก POS: ${o.source}`, income: o.amount, expense: 0 }));
-  expenses.forEach((e) => rows.push({ date: e.date, detail: `${e.category}: ${e.vendor}`, income: 0, expense: e.amount }));
+  other.forEach((o) => rows.push({ date: o.date, detail: o.source, income: o.amount, expense: 0, category: '', note: 'รายรับนอก POS' }));
+  expenses.forEach((e) => {
+    const note = [e.bill_ref ? `ใบเสร็จเลขที่ ${e.bill_ref}` : '', (e.items ?? []).map((i) => i.name).join(', ')].filter(Boolean).join(' • ');
+    rows.push({ date: e.date, detail: e.vendor, income: 0, expense: e.amount, category: e.category, note });
+  });
   return rows.sort((a, b) => a.date.localeCompare(b.date) || b.income - a.income);
 }
 
