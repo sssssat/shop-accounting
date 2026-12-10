@@ -165,3 +165,102 @@ export function parseImport(text: string): ImportRow[] {
   });
   return rows;
 }
+
+// ---------- สถิติสินค้าต่อ SKU (ใช้วางแผนสั่งของ) ----------
+
+/** จำนวนสุทธิที่ขายของสินค้า 1 รายการในบิล (หักของคืนแล้ว) */
+export interface ItemSale {
+  productId: string | null;
+  name: string;
+  date: string;
+  qty: number;
+}
+
+/** สินค้าที่ถูกลบจาก POS จะไม่มี productId จึงจับคู่ด้วยชื่อแทน */
+export const skuKey = (s: Pick<ItemSale, 'productId' | 'name'>) => s.productId ?? `n:${s.name}`;
+
+export function addDays(date: string, n: number): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+export interface SkuTotal {
+  key: string;
+  name: string;
+  qty: number;
+  perDay: number;
+}
+
+/** ยอดขายรวมต่อ SKU ในช่วง `days` วัน เรียงขายมาก -> น้อย */
+export function skuTotals(sales: ItemSale[], days: number): SkuTotal[] {
+  const map = new Map<string, SkuTotal>();
+  sales.forEach((s) => {
+    const key = skuKey(s);
+    const t = map.get(key) ?? { key, name: s.name, qty: 0, perDay: 0 };
+    t.qty += s.qty;
+    map.set(key, t);
+  });
+  const out = [...map.values()];
+  out.forEach((t) => (t.perDay = t.qty / days));
+  return out.sort((a, b) => b.qty - a.qty);
+}
+
+/** จำนวนที่ขายของ SKU เดียว เรียงตามช่วง รวมช่วงที่ขายไม่ได้เป็น 0 */
+export function skuSeries(sales: ItemSale[], key: string, from: string, to: string, mode: 'day' | 'month'): { label: string; qty: number }[] {
+  const sum = new Map<string, number>();
+  sales.filter((s) => skuKey(s) === key).forEach((s) => {
+    const k = mode === 'day' ? s.date : s.date.slice(0, 7);
+    sum.set(k, (sum.get(k) ?? 0) + s.qty);
+  });
+  const labels: string[] = [];
+  if (mode === 'day') for (let d = from; d <= to; d = addDays(d, 1)) labels.push(d);
+  else {
+    let [y, m] = from.slice(0, 7).split('-').map(Number);
+    const last = to.slice(0, 7);
+    for (let l = from.slice(0, 7); l <= last; ) {
+      labels.push(l);
+      if (++m > 12) [y, m] = [y + 1, 1];
+      l = `${y}-${String(m).padStart(2, '0')}`;
+    }
+  }
+  return labels.map((label) => ({ label, qty: sum.get(label) ?? 0 }));
+}
+
+/** สต็อกที่เหลือพอขายอีกกี่วัน ถ้าไม่มียอดขายเลยคืน null */
+export const daysLeft = (stock: number, perDay: number): number | null => (perDay > 0 ? Math.floor(stock / perDay) : null);
+
+// ---------- ตัวช่วยวางแผนสั่งสินค้า ----------
+
+export interface ReorderParams {
+  /** อยากให้มีของพอขายกี่วัน (ซื้อเองแล้วได้ของเลย จึงไม่มีวันรอของ) */
+  coverDays: number;
+  /** เผื่อยอดขายพุ่ง เป็นเปอร์เซ็นต์ */
+  bufferPct: number;
+}
+
+export type ReorderStatus = 'urgent' | 'soon' | 'ok' | 'over' | 'nostock';
+
+export interface ReorderRow extends SkuTotal {
+  stock?: number;
+  left: number | null;
+  status: ReorderStatus;
+  suggest: number;
+}
+
+const OVERSTOCK_DAYS = 90;
+
+/** สถานะและจำนวนที่ควรสั่งของสินค้า 1 รายการ (stock = undefined เมื่อไม่มีในตารางสินค้า) */
+export function reorderRow(t: SkuTotal, stock: number | undefined, p: ReorderParams): ReorderRow {
+  const left = stock === undefined ? null : daysLeft(stock, t.perDay);
+  if (stock === undefined) return { ...t, stock, left, status: 'nostock', suggest: 0 };
+  if (!(t.perDay > 0)) return { ...t, stock, left, status: 'ok', suggest: 0 };
+  const buffer = 1 + p.bufferPct / 100;
+  // สั่งด่วน = ไม่พอขายแม้แต่วันเดียว, ควรสั่ง = พอขายน้อยกว่าจำนวนวันที่ต้องการ
+  const status: ReorderStatus =
+    stock < t.perDay ? 'urgent' : stock < t.perDay * p.coverDays ? 'soon' : left !== null && left > OVERSTOCK_DAYS ? 'over' : 'ok';
+  const suggest = status === 'urgent' || status === 'soon' ? Math.max(0, Math.ceil(t.perDay * p.coverDays * buffer - stock)) : 0;
+  return { ...t, stock, left, status, suggest };
+}
+
+export const REORDER_ORDER: ReorderStatus[] = ['urgent', 'soon', 'ok', 'over', 'nostock'];

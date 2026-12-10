@@ -1,4 +1,4 @@
-import { billNet, buildLedger, thaiDateFull, itemsTotal, groupBillsByDay, monthRange, parseDate, parseImport, recurringDate, type Bill } from '../src/lib/accounting';
+import { reorderRow, daysLeft, skuSeries, skuTotals, billNet, buildLedger, thaiDateFull, itemsTotal, groupBillsByDay, monthRange, parseDate, parseImport, recurringDate, type Bill } from '../src/lib/accounting';
 
 let pass = 0;
 let fail = 0;
@@ -45,5 +45,25 @@ check('วันที่ พ.ศ.', thaiDateFull('2026-09-01') === '1 ก.ย. 
 check('รวมรายการย่อย', itemsTotal([{ name: 'ไข่', qty: 3, unit_price: 4.5 }, { name: 'ผัก', qty: 1, unit_price: 20 }]) === 33.5);
 check('ไม่มีรายการย่อย = 0', itemsTotal([]) === 0);
 
+// ---------- สถิติสินค้าต่อ SKU ----------
+const sk = [
+  { productId: 'a', name: 'ไข่', date: '2026-11-01', qty: 6 },
+  { productId: 'a', name: 'ไข่', date: '2026-11-03', qty: 4 },
+  { productId: null, name: 'ถุง', date: '2026-12-01', qty: 2 },
+  { productId: 'a', name: 'ไข่', date: '2026-12-02', qty: 0 },
+];
+const tot = skuTotals(sk, 10);
+check('skuTotals รวมและเรียงมาก->น้อย', tot[0].key === 'a' && tot[0].qty === 10 && tot[0].perDay === 1 && tot[1].key === 'n:ถุง');
+const dser = skuSeries(sk, 'a', '2026-11-01', '2026-11-04', 'day');
+check('skuSeries รายวันเติม 0', dser.length === 4 && dser[0].qty === 6 && dser[1].qty === 0 && dser[2].qty === 4);
+const mser = skuSeries(sk, 'a', '2026-11-01', '2027-01-15', 'month');
+check('skuSeries รายเดือนข้ามปี', mser.map((x) => x.label).join() === '2026-11,2026-12,2027-01' && mser[0].qty === 10);
+check('daysLeft', daysLeft(20, 4) === 5 && daysLeft(7, 2) === 3 && daysLeft(5, 0) === null);
+
+const rp = { coverDays: 14, bufferPct: 20 };
+const base = { key: 'a', name: 'ไข่', qty: 300, perDay: 10 };
+check('reorder สั่งด่วนเมื่อไม่พอขายวันเดียว', reorderRow(base, 5, rp).status === 'urgent' && reorderRow(base, 5, rp).suggest === 163);
+check('reorder ควรสั่งเมื่อพอขายน้อยกว่าที่ต้องการ', reorderRow(base, 80, rp).status === 'soon' && reorderRow(base, 80, rp).suggest === 88);
+check('reorder พอ/ของเกิน/ไม่มีสต็อก', reorderRow(base, 200, rp).status === 'ok' && reorderRow(base, 2000, rp).status === 'over' && reorderRow(base, undefined, rp).status === 'nostock' && reorderRow(base, 200, rp).suggest === 0);
 console.log(`ผลรวม: ผ่าน ${pass} / ล้มเหลว ${fail}`);
 if (fail) process.exit(1);
