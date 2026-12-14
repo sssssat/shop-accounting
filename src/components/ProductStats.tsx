@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { addDays, monthRange, reorderRow, REORDER_ORDER, skuSeries, skuTotals, thaiDate, thaiMonthShort, thisMonth, today, type ItemSale, type ReorderStatus } from '@/lib/accounting';
-import { fetchItemSales, fetchStock } from '@/lib/data';
+import { fetchItemSales, fetchProducts } from '@/lib/data';
 import type { Notify } from './App';
 import { Button, Card, Chip, Field, Modal, PageHead, Select, Stat } from './ui';
 
@@ -16,7 +16,7 @@ const RANGES = [
 
 const STATUS: Record<ReorderStatus, { text: string; cls: string }> = {
   urgent: { text: 'สั่งด่วน', cls: 'bg-[#FEE2E2] text-danger' },
-  soon: { text: 'ควรสั่ง', cls: 'bg-primary-soft text-primary-dark' },
+  soon: { text: 'ควรสั่ง', cls: 'bg-[#FEF9C3] text-[#854D0E]' },
   ok: { text: 'พอ', cls: 'bg-[#DCFCE7] text-[#166534]' },
   over: { text: 'ของเกิน', cls: 'bg-[#E5E7EB] text-dim' },
   nostock: { text: 'ไม่มีข้อมูลสต็อก', cls: 'bg-[#E5E7EB] text-dim' },
@@ -36,7 +36,7 @@ export function ProductStats({ notify }: { notify: Notify }) {
   const [monthly, setMonthly] = useState<ItemSale[] | null>(null);
   const [mode, setMode] = useState<'day' | 'month'>('day');
   const [sales, setSales] = useState<ItemSale[] | null>(null);
-  const [stock, setStock] = useState<Map<string, number>>(new Map());
+  const [products, setProducts] = useState<Awaited<ReturnType<typeof fetchProducts>>>(new Map());
   const [picked, setPicked] = useState<string | null>(null);
   const [cover, setCover] = useState('7 วัน');
   const [buffer, setBuffer] = useState('20');
@@ -66,10 +66,10 @@ export function ProductStats({ notify }: { notify: Notify }) {
   useEffect(() => {
     if (rangeError) return;
     setSales(null);
-    Promise.all([fetchItemSales(from, to), fetchStock()])
+    Promise.all([fetchItemSales(from, to), fetchProducts()])
       .then(([s, st]) => {
         setSales(s);
-        setStock(st);
+        setProducts(st);
       })
       .catch((e) => notify(e.message, true));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -79,9 +79,9 @@ export function ProductStats({ notify }: { notify: Notify }) {
     const params = { coverDays: parseInt(cover, 10) || 7, bufferPct: Math.max(0, Number(buffer) || 0) };
     // เรียงตามชื่อ ก->ฮ (หาสินค้าด่วนใช้ชิปกรองสถานะ)
     return skuTotals(sales ?? [], days)
-      .map((t) => reorderRow(t, stock.get(t.key), params))
+      .map((t) => reorderRow(t, products.get(t.key)?.qty, params))
       .sort((a, b) => a.name.localeCompare(b.name, 'th'));
-  }, [sales, stock, days, cover, buffer]);
+  }, [sales, products, days, cover, buffer]);
   const count = (st: ReorderStatus) => rows.filter((r) => r.status === st).length;
   const shown = rows.filter((r) => (statusFilter === 'all' || r.status === statusFilter) && (!tableSku || r.key === tableSku));
   const pages = Math.max(1, Math.ceil(shown.length / PAGE_SIZE));
@@ -108,7 +108,7 @@ export function ProductStats({ notify }: { notify: Notify }) {
     <>
       <PageHead title="สถิติสินค้า" sub="จำนวนชิ้นที่ขายสุทธิ (หักของคืน ไม่รวมบิลยกเลิก) ใช้ประกอบการสั่งสินค้า" />
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-2">
+        <div className="flex w-full gap-2 overflow-x-auto [scrollbar-width:none] sm:w-auto sm:flex-wrap [&>*]:shrink-0 [&>*]:whitespace-nowrap">
           {RANGES.map(([d, text]) => (
             <Chip
               key={d}
@@ -145,7 +145,7 @@ export function ProductStats({ notify }: { notify: Notify }) {
       ) : (
         <>
           {current && (
-            <Card className="flex flex-col gap-4 p-5 sm:p-7">
+            <Card className="flex flex-col gap-4 p-4 sm:p-7">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="text-lg font-semibold">{current.name}</h2>
                 <div className="flex gap-2">
@@ -190,7 +190,7 @@ export function ProductStats({ notify }: { notify: Notify }) {
               </div>
             </Card>
           )}
-          <Card className="flex flex-col gap-4 p-5 sm:p-7">
+          <Card className="flex flex-col gap-4 p-4 sm:p-7">
             <div>
               <h2 className="text-lg font-semibold">ตัวช่วยวางแผนสั่งสินค้า</h2>
               <p className="mt-1 text-sm text-dim">คำนวณจากยอดขายเฉลี่ยต่อวันในช่วงที่เลือกด้านบน เทียบกับสต็อกที่เหลือ</p>
@@ -219,7 +219,7 @@ export function ProductStats({ notify }: { notify: Notify }) {
               <Stat label="จำนวนที่แนะนำรวม" value={`${toOrder.reduce((s, r) => s + r.suggest, 0).toLocaleString('en-US')} ชิ้น`} />
             </div>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap gap-2">
+              <div className="flex w-full gap-2 overflow-x-auto [scrollbar-width:none] sm:w-auto sm:flex-wrap [&>*]:shrink-0 [&>*]:whitespace-nowrap">
                 <Chip
                   active={statusFilter === 'all'}
                   onClick={() => {
@@ -264,37 +264,47 @@ export function ProductStats({ notify }: { notify: Notify }) {
                 />
               </div>
             </div>
-            <div className="overflow-x-auto">
-              <div className="grid min-h-12 min-w-[720px] grid-cols-[1.6fr_80px_80px_80px_100px_120px_100px] items-center gap-x-4 text-sm font-semibold text-dim">
-                <span>สินค้า</span>
-                <span className="text-right">ขายรวม</span>
-                <span className="text-right">เฉลี่ย/วัน</span>
-                <span className="text-right">คงเหลือ</span>
-                <span className="text-right">พอขายอีก</span>
-                <span>สถานะ</span>
-                <span className="text-right">แนะนำสั่ง</span>
-              </div>
-              {pageRows.map((r) => (
-                <button
-                  key={r.key}
-                  type="button"
-                  onClick={() => setPicked(r.key)}
-                  aria-pressed={current?.key === r.key}
-                  className={`grid min-h-12 w-full min-w-[720px] grid-cols-[1.6fr_80px_80px_80px_100px_120px_100px] items-center gap-x-4 border-t border-line text-left ${current?.key === r.key ? 'bg-primary-soft' : ''}`}
-                >
-                  <span className="truncate font-medium">{r.name}</span>
-                  <span className="text-right">{num(r.qty)}</span>
-                  <span className="text-right">{num(r.perDay)}</span>
-                  <span className="text-right">{r.stock === undefined ? '-' : num(r.stock)}</span>
-                  <span className="text-right">{r.left === null ? '-' : `${r.left} วัน`}</span>
-                  <span>
-                    <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${STATUS[r.status].cls}`}>{STATUS[r.status].text}</span>
-                  </span>
-                  <span className="text-right font-semibold">{r.suggest > 0 ? `${r.suggest} ชิ้น` : '-'}</span>
-                </button>
-              ))}
-              {shown.length === 0 && <div className="py-8 text-center text-dim">ไม่มีสินค้าที่ตรงเงื่อนไข</div>}
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-3">
+              {pageRows.map((r) => {
+                const image = products.get(r.key)?.image;
+                return (
+                  <button
+                    key={r.key}
+                    type="button"
+                    onClick={() => setPicked(r.key)}
+                    aria-pressed={current?.key === r.key}
+                    className={`flex flex-col overflow-hidden rounded-[14px] border text-left ${current?.key === r.key ? 'border-primary ring-1 ring-primary' : 'border-border'}`}
+                  >
+                    <span className="relative flex h-28 w-full items-center justify-center bg-line text-xs text-dim">
+                      {image ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img src={image} alt="" loading="lazy" className="h-full w-full object-contain" />
+                      ) : (
+                        'ไม่มีรูป'
+                      )}
+                      <span className={`absolute left-2 top-2 rounded-full px-2.5 py-1 text-xs font-semibold ${STATUS[r.status].cls}`}>{STATUS[r.status].text}</span>
+                    </span>
+                    <span className="flex w-full flex-1 flex-col gap-2 p-3">
+                      <span className="flex-1 font-semibold">{r.name}</span>
+                      <span className="grid grid-cols-[1fr_auto] gap-x-2 text-[13px]">
+                        <span className="text-dim">คงเหลือ</span>
+                        <span className="text-right">{r.stock === undefined ? '-' : num(r.stock)}</span>
+                        <span className="text-dim">เฉลี่ย/วัน</span>
+                        <span className="text-right">{num(r.perDay)}</span>
+                        <span className="text-dim">พอขายอีก</span>
+                        <span className="text-right">{r.left === null ? '-' : `${r.left} วัน`}</span>
+                        <span className="text-dim">ขายรวม</span>
+                        <span className="text-right">{num(r.qty)}</span>
+                      </span>
+                      <span className={`rounded-[10px] p-2 text-center ${r.suggest > 0 ? 'bg-primary-soft font-semibold text-primary-dark' : 'bg-line text-sm text-dim'}`}>
+                        {r.suggest > 0 ? `สั่ง ${r.suggest} ชิ้น` : r.status === 'nostock' ? '-' : 'ยังไม่ต้องสั่ง'}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
             </div>
+            {shown.length === 0 && <div className="py-8 text-center text-dim">ไม่มีสินค้าที่ตรงเงื่อนไข</div>}
             {shown.length > PAGE_SIZE && (
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <span className="text-sm text-dim">

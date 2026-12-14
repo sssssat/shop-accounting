@@ -81,10 +81,10 @@ export async function fetchItemSales(from: string, to: string): Promise<ItemSale
   }
 }
 
-/** จำนวนคงเหลือของสินค้าที่ยังเปิดขายอยู่ key ด้วย id */
-export async function fetchStock(): Promise<Map<string, number>> {
-  const rows = must(await db().from('products').select('id, qty').eq('active', true)) as { id: string; qty: number }[];
-  return new Map(rows.map((r) => [r.id, Number(r.qty)]));
+/** จำนวนคงเหลือและรูปของสินค้าที่ยังเปิดขายอยู่ key ด้วย id */
+export async function fetchProducts(): Promise<Map<string, { qty: number; image: string | null }>> {
+  const rows = must(await db().from('products').select('id, qty, image').eq('active', true)) as { id: string; qty: number; image: string | null }[];
+  return new Map(rows.map((r) => [r.id, { qty: Number(r.qty), image: r.image }]));
 }
 
 // ---------- รายจ่าย ----------
